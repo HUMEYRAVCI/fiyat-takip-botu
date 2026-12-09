@@ -1,0 +1,26 @@
+[
+  {
+    "name": "A Light in the Attic",
+    "site": "books.toscrape.com",
+    "url": "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html",
+    "target_price": 50.00,
+    "price_selector": "p.price_color",
+    "name_selector": "h1"
+  },
+  {
+    "name": "Tipping the Velvet",
+    "site": "books.toscrape.com",
+    "url": "https://books.toscrape.com/catalogue/tipping-the-velvet_999/index.html",
+    "target_price": 55.00,
+    "price_selector": "p.price_color",
+    "name_selector": "h1"
+  },
+  {
+    "name": "Laptop (webscraper.io test, ürün 31)",
+    "site": "webscraper.io",
+    "url": "https://webscraper.io/test-sites/e-commerce/static/product/31",
+    "target_price": 300.00,
+    "price_selector": ".caption .price",
+    "name_selector": ".caption h4:nth-child(2)"
+  }
+]

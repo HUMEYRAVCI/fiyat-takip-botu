@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Üretilen veriler (iki kişi aynı dosyayı değiştirip çakışmasın diye git'e eklenmez)
+data/*.csv
+reports/*
+!data/.gitkeep
+!reports/.gitkeep
+
+# Gizli bilgiler
+.env
+.venv/

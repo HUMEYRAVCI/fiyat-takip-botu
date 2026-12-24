@@ -27,7 +27,11 @@ import requests
 from bs4 import BeautifulSoup
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (egitim amacli fiyat takip projesi)",
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/125.0.0.0 Safari/537.36"
+    ),
     "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
 }
 _ROBOTS_CACHE = {}
@@ -43,11 +47,14 @@ def allowed_by_robots(url):
     base = f"{parts.scheme}://{parts.netloc}"
     if base not in _ROBOTS_CACHE:
         parser = RobotFileParser()
-        parser.set_url(f"{base}/robots.txt")
         try:
-            parser.read()
+            response = requests.get(f"{base}/robots.txt", headers=HEADERS, timeout=10)
+            if response.status_code == 200:
+                parser.parse(response.text.splitlines())
+            else:
+                parser = None  # robots.txt okunamadı: izin var kabul et
         except Exception:
-            parser = None  # robots.txt okunamadı: izin var kabul et
+            parser = None
         _ROBOTS_CACHE[base] = parser
     parser = _ROBOTS_CACHE[base]
     return True if parser is None else parser.can_fetch("*", url)

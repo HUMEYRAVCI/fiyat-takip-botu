@@ -1,4 +1,4 @@
-"""Veri temizleme, geçmiş yönetimi ve fiyat analizi modülü."""
+"""Veri temizleme, geçmiş yönetimi ve fiyat analizi modülü ."""
 import re
 from pathlib import Path
 from urllib.parse import urlparse
@@ -22,7 +22,13 @@ def parse_price(text):
     if isinstance(text, (int, float)):
         return float(text)
 
-    s = re.sub(r"[^\d.,]", "", str(text))
+    # Metindeki İLK sayıyı al. Böylece "₺74,50₺74,50" ya da "170,00 TL %30 119,00 TL"
+    # gibi birden fazla sayı içeren metinler birbirine yapışıp saçma bir sayı üretmez.
+    # "1 299,90" gibi boşlukla ayrılmış binlikler de desteklenir.
+    match = re.search(r"\d{1,3}(?:[\s\u00a0]\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d[\d.,]*", str(text))
+    if not match:
+        return None
+    s = re.sub(r"[\s\u00a0]", "", match.group(0)).rstrip(".,")
     if not s:
         return None
 
@@ -108,9 +114,10 @@ def filter_history(history, name_contains=None, max_price=None, only_in_stock=Fa
 def analyze(history, products):
     """Her ürün için güncel fiyatı geçmişle ve hedef fiyatla karşılaştırır."""
     rows = []
+    groups = {u: g.sort_values("timestamp") for u, g in history.groupby("url")}
     for product in products:
-        h = history[history["url"] == product["url"]].sort_values("timestamp")
-        if h.empty:
+        h = groups.get(product["url"])
+        if h is None or h.empty:
             continue
 
         latest = h.iloc[-1]
@@ -166,3 +173,42 @@ def compare_sites(analysis):
             }
         )
     return pd.DataFrame(rows, columns=columns)
+
+
+def auto_products(history, urls, spec):
+    """Liste sayfasından bulunan ürünler için otomatik hedef fiyat üretir:
+    hedef = ilk görülen fiyat x (1 - drop_pct/100). Böylece her ürüne elle hedef yazmak gerekmez."""
+    drop = float(spec.get("drop_pct", 10))
+    site = spec.get("site") or urlparse(spec["url"]).netloc.removeprefix("www.")
+    groups = {u: g.sort_values("timestamp") for u, g in history.groupby("url")}
+    products = []
+    for url in urls:
+        h = groups.get(url)
+        if h is None or h.empty:
+            continue
+        baseline = float(h["price"].iloc[0])
+        products.append(
+            {
+                "name": h["name"].iloc[-1],
+                "url": url,
+                "site": site,
+                "group": None,
+                "target_price": round(baseline * (1 - drop / 100), 2),
+            }
+        )
+    return products
+
+
+def tracked_products(history, specs):
+    """urls.json'daki tüm kayıtlardan takip edilecek ürün listesini üretir:
+    elle yazılmış ürünler + liste sayfalarından keşfedilen ürünler."""
+    manual = [p for p in specs if p.get("type") != "listing"]
+    tracked = list(manual)
+    seen = {p["url"] for p in manual}
+    for spec in (s for s in specs if s.get("type") == "listing"):
+        netloc = urlparse(spec["url"]).netloc
+        urls = [u for u in history["url"].drop_duplicates() if urlparse(u).netloc == netloc and u not in seen]
+        for product in auto_products(history, urls, spec):
+            tracked.append(product)
+            seen.add(product["url"])
+    return tracked

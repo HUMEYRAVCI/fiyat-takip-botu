@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.ticker import FuncFormatter
 
-from processor import compare_sites
+from processor import alert_mask, compare_sites
 
 REPORTS_DIR = Path(__file__).resolve().parent / "reports"
 
@@ -109,13 +109,20 @@ def make_price_chart(product_history, name, target=None):
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def _get_category(row):
+    val = row["category"] if "category" in row.index else None
+    if pd.isna(val) or not str(val).strip():
+        return "Genel"
+    return str(val).strip()
+
+
 def _status_badge(row):
     if row["newly_below"]:
         return "<span class='badge badge-deal'>Fırsat! Alınabilir</span>"
+    if row["dropped"]:
+        return "<span class='badge badge-deal'>Fiyat Düştü!</span>"
     if row["below_target"]:
         return "<span class='badge badge-good'>Alınabilir Fiyatta</span>"
-    if row["dropped"]:
-        return "<span class='badge badge-drop'>İndirim Var</span>"
     return "<span class='badge badge-watch'>Takipte</span>"
 
 
@@ -127,14 +134,17 @@ def _stock_badge(in_stock):
 
 def _build_html(analysis, charts, stamp):
     total_count = len(analysis)
-    deal_count = int(analysis["below_target"].sum()) if "below_target" in analysis else 0
+    alerts = alert_mask(analysis)
+    deal_mask = alerts | analysis["dropped"].fillna(False).astype(bool) | analysis["below_target"].fillna(False).astype(bool)
+    deal_count = int(deal_mask.sum())
     in_stock_count = int(analysis["in_stock"].sum()) if "in_stock" in analysis else 0
 
     rows = []
-    for _, r in analysis.iterrows():
-        row_cls = "deal-row" if r["below_target"] else ""
+    for idx, r in analysis.iterrows():
+        row_cls = "deal-row" if bool(deal_mask.loc[idx]) else ""
         url = escape(str(r["url"]))
         name = escape(str(r["name"]))
+        category = escape(_get_category(r))
         site = escape(str(r["site"]))
         prev_text = "—" if pd.isna(r["previous_price"]) else _tl(r["previous_price"])
         rows.append(
@@ -143,6 +153,7 @@ def _build_html(analysis, charts, stamp):
             f"<a class='product-name' href='{url}' target='_blank' rel='noopener'>{name}</a>"
             f"<a class='visit-link' href='{url}' target='_blank' rel='noopener'>Siteye Git ↗</a>"
             f"</td>"
+            f"<td><span class='cat-tag'>{category}</span></td>"
             f"<td><span class='site-tag'>{site}</span></td>"
             f"<td class='price-now'>{_tl(r['current_price'])}</td>"
             f"<td class='price-muted'>{prev_text}</td>"
@@ -337,6 +348,16 @@ def _build_html(analysis, charts, stamp):
   .visit-link:hover {{
     text-decoration: underline;
   }}
+  .cat-tag {{
+    display: inline-block;
+    background: #eef2ff;
+    color: #3730a3;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }}
   .site-tag {{
     display: inline-block;
     background: #f1f5f9;
@@ -432,11 +453,11 @@ def _build_html(analysis, charts, stamp):
 
     <section class="stats">
       <div class="stat-card">
-        <div class="stat-label">Takip Edilen Ürün</div>
+        <div class="stat-label">Takip Edilen Kitap</div>
         <div class="stat-value">{total_count}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Alınabilir Fırsat</div>
+        <div class="stat-label">Fiyatı Düşen / Fırsat</div>
         <div class="stat-value highlight">{deal_count}</div>
       </div>
       <div class="stat-card">
@@ -450,7 +471,8 @@ def _build_html(analysis, charts, stamp):
         <table>
           <thead>
             <tr>
-              <th>Kitap / Ürün</th>
+              <th>Kitap</th>
+              <th>Kategori</th>
               <th>Mağaza</th>
               <th>Şu Anki Fiyat</th>
               <th>Önceki Fiyat</th>
@@ -477,7 +499,7 @@ def generate_report(analysis, history=None, out_dir=REPORTS_DIR):
     """En az bir ürün belirlenen fiyata YENİ düştüyse CSV + HTML rapor üretir
     (aynı ürün için her çalıştırmada tekrar rapor çıkmaz). Üretilmezse None döner.
     `history` verilirse rapora her ürün için fiyat grafiği eklenir."""
-    hits = analysis[analysis["newly_below"]]
+    hits = analysis[alert_mask(analysis)]
     if hits.empty:
         return None
 

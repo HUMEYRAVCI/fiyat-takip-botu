@@ -1,16 +1,17 @@
-name: 7/24 Kitap Fiyat Takip Botu
+name: Otomatik Test ve Doğrulama (CI)
 
 on:
-  schedule:
-    # Günde 4 kez (Türkiye saatiyle 03:00, 09:00, 15:00, 21:00)
-    - cron: "0 */6 * * *"
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  fiyat-tara:
+  test-ve-dogrulama:
     runs-on: ubuntu-latest
     steps:
       - name: Depoyu indir
@@ -25,34 +26,9 @@ jobs:
       - name: Kütüphaneleri yükle
         run: pip install -r requirements.txt
 
-      - name: Birim testlerini doğrula
-        run: python -m pytest -q
+      - name: urls.json yapısını doğrula
+        run: |
+          python -c "import main; specs = main.load_products(); assert len(specs) >= 1; print(f'{len(specs)} kaynak dogrulandi.')"
 
-      - name: Önceki fiyat geçmişini geri yükle
-        uses: actions/cache@v4
-        with:
-          path: data/prices.csv
-          key: price-history-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            price-history-
-
-      - name: Gerçek kitap fiyatlarını tara ve bildir
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          MAIL_TO: ${{ secrets.MAIL_TO }}
-        run: python main.py
-
-      - name: Raporları ve güncel fiyat geçmişini kaydet
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fiyat-raporlari-${{ github.run_number }}
-          path: |
-            data/prices.csv
-            reports/
-          retention-days: 14
+      - name: Birim testlerini çalıştır (45 test)
+        run: python -m pytest -v

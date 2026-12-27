@@ -12,3 +12,4 @@ reports/*
 # Gizli bilgiler
 .env
 .venv/
+logs/

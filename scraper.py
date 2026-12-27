@@ -175,7 +175,7 @@ def _get(url, session, timeout, retries):
     return None
 
 
-def scrape_product(product, session=None, timeout=15, retries=3):
+def scrape_product(product, session=None, timeout=25, retries=4):
     """Tek bir ürün sayfasını çeker. Başarısız olursa None döndürür."""
     session = _prepare_session(session)
 
@@ -255,7 +255,7 @@ def _parse_item(item, spec, page_url, stamp):
     }
 
 
-def scrape_listing(spec, session=None, delay=1.5, timeout=15, retries=3):
+def scrape_listing(spec, session=None, delay=1.5, timeout=25, retries=4):
     """Bir kategori/liste sayfasını (ve sayfalarını) gezip içindeki tüm kitapları çeker."""
     session = _prepare_session(session)
 
@@ -285,7 +285,7 @@ def scrape_listing(spec, session=None, delay=1.5, timeout=15, retries=3):
     return records
 
 
-def scrape_all_sources(specs, delay=1.5):
+def scrape_all_sources(specs, delay=2.5):
     """urls.json'daki hem tekil kitapları hem de kategori sayfalarını tarar.
     Aynı taramada birden fazla kategoride çıkan kitapları URL'ye göre tekilleştirir.
     """

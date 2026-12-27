@@ -40,7 +40,7 @@ def load_products(path=URLS_PATH):
 
 def run():
     specs = load_products()
-    records = scraper.scrape_all_sources(specs)
+    records = scraper.scrape_all_sources(specs, delay=2.5)
     print(f"Toplam {len(records)} gerçek kitap verisi çekildi.")
 
     if not records:

@@ -1,29 +1,19 @@
-"""Web kazıma modülü .
+"""Web kazıma modülü: gerçek tekil ürün sayfaları ve çok kategorili liste sayfalarını çeker.
 
-processor.py ile arasındaki SÖZLEŞME: scrape_all() her ürün için şu anahtarlara
-sahip bir sözlük listesi döndürür:
-
+processor.py ile arasındaki SÖZLEŞME: her kayıt şu anahtarları içerir:
     {
-        "timestamp": "2026-12-08 18:30:00",   # çekildiği an
-        "name":      "Ürün adı",
+        "timestamp": "2026-12-27 18:30:00",
+        "name":      "Kitap adı",
         "url":       "https://...",
-        "price_raw": "1.299,90 TL",           # HAM metin, temizleme processor.py'de
+        "price_raw": "276,23TL",
         "in_stock":  True,
+        "category":  "Edebiyat",
     }
-
-Fiyatı temizlemeye çalışmayın, olduğu gibi metin olarak verin.
-
-urls.json'da her ürün için şu alanlar kullanılır:
-    url, target_price, price_selector (zorunlu; CSS seçici ya da "auto"),
-    name, name_selector, out_of_stock_selector, site, group (isteğe bağlı)
-
-"price_selector": "auto" yazılırsa fiyat sayfadaki JSON-LD/meta verisinden okunur.
 """
 import json
-import random
 import time
 from datetime import datetime
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
 from urllib.robotparser import RobotFileParser
 
 import requests
@@ -44,6 +34,14 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _canonical_url(url):
+    """Kitapyurdu gibi sitelerdeki ?path=1_128 takip parametrelerini temizler."""
+    parts = urlparse(url)
+    if "kitapyurdu.com" in parts.netloc and "/kitap/" in parts.path:
+        return urlunparse((parts.scheme, parts.netloc, parts.path, "", "", ""))
+    return url
+
+
 def allowed_by_robots(url):
     """Sitenin robots.txt dosyası bu sayfanın çekilmesine izin veriyor mu?"""
     parts = urlparse(url)
@@ -55,7 +53,7 @@ def allowed_by_robots(url):
             if response.status_code == 200:
                 parser.parse(response.text.splitlines())
             else:
-                parser = None  # robots.txt okunamadı: izin var kabul et
+                parser = None
         except Exception:
             parser = None
         _ROBOTS_CACHE[base] = parser
@@ -82,9 +80,7 @@ def _iter_jsonld(soup):
 
 
 def extract_structured(soup):
-    """Birçok e-ticaret sitesi fiyatı HTML içine JSON-LD / meta etiketi olarak da gömer.
-    Bu veri JavaScript gerektirmez ve CSS seçicisinden daha dayanıklıdır.
-    Bulursa {price, currency, name, in_stock} sözlüğü, bulamazsa None döndürür."""
+    """Sayfaya gömülü JSON-LD veya meta fiyat bilgisini çıkarır."""
     for item in _iter_jsonld(soup):
         types = item.get("@type")
         if "Product" not in (types if isinstance(types, list) else [types]):
@@ -113,7 +109,7 @@ def extract_structured(soup):
 
 
 def _get(url, session, timeout, retries):
-    """Hata olursa birkaç kez dener. 403/404'te boşuna denemez."""
+    """Hata olursa birkaç kez dener. 403/404'te boşuna beklemez."""
     for attempt in range(1, retries + 1):
         try:
             response = session.get(url, timeout=timeout)
@@ -123,7 +119,7 @@ def _get(url, session, timeout, retries):
             status = err.response.status_code if err.response is not None else None
             print(f"[HATA] {url} -> HTTP {status}")
             if status in (403, 404):
-                return None  # bot engeli ya da sayfa yok: tekrar denemenin anlamı yok
+                return None
         except requests.RequestException as err:
             print(f"[UYARI] {url} deneme {attempt}/{retries}: {err}")
         if attempt < retries:
@@ -146,7 +142,6 @@ def scrape_product(product, session=None, timeout=15, retries=3):
     out_selector = product.get("out_of_stock_selector")
 
     if selector in ("auto", "jsonld"):
-        # CSS seçicisi yerine sayfaya gömülü yapılandırılmış veriyi kullan
         data = extract_structured(soup)
         if data is None:
             print(f"[UYARI] Sayfada JSON-LD/meta fiyat verisi yok: {product['url']}")
@@ -171,14 +166,15 @@ def scrape_product(product, session=None, timeout=15, retries=3):
     return {
         "timestamp": _now(),
         "name": name,
-        "url": product["url"],
+        "url": _canonical_url(product["url"]),
         "price_raw": price_raw,
         "in_stock": in_stock,
+        "category": str(product.get("category") or "Genel").strip() or "Genel",
     }
 
 
-def scrape_all(products, delay=2):
-    """Tüm ürünleri sırayla çeker; siteyi yormamak için araya bekleme koyar."""
+def scrape_all(products, delay=1.5):
+    """Tekil ürün listesini sırayla çeker."""
     session = requests.Session()
     records = []
     for product in products:
@@ -192,28 +188,8 @@ def scrape_all(products, delay=2):
     return records
 
 
-def mock_scrape(products):
-    """Gerçek siteye gitmeden SAHTE veri üretir (geliştirme ve test için)."""
-    records = []
-    for product in products:
-        raw_target = product.get("target_price")
-        base = float(raw_target) if raw_target is not None else random.Random(product["url"]).uniform(55.0, 260.0)
-        price = base * random.uniform(0.85, 1.25)
-        text = f"{price:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-        records.append(
-            {
-                "timestamp": _now(),
-                "name": product["name"],
-                "url": product["url"],
-                "price_raw": f"{text} TL",
-                "in_stock": random.random() > 0.1,
-            }
-        )
-    return records
-
-
 def _parse_item(item, spec, page_url, stamp):
-    """Liste sayfasındaki tek bir ürün kutusundan kayıt çıkarır."""
+    """Kategori/liste sayfasındaki tek bir kitap kartından kayıt çıkarır."""
     price_el = item.select_one(spec["price_selector"])
     link_el = item.select_one(spec.get("link_selector", "a"))
     if price_el is None or link_el is None or not link_el.get("href"):
@@ -226,24 +202,15 @@ def _parse_item(item, spec, page_url, stamp):
     return {
         "timestamp": stamp,
         "name": " ".join(str(name).split()),
-        "url": urljoin(page_url, link_el["href"]),
+        "url": _canonical_url(urljoin(page_url, link_el["href"])),
         "price_raw": price_el.get_text(strip=True),
         "in_stock": not (out_selector and item.select_one(out_selector)),
+        "category": str(spec.get("category") or "Genel").strip() or "Genel",
     }
 
 
-def scrape_listing(spec, session=None, delay=2, timeout=15, retries=3):
-    """Bir kategori/liste sayfasını (ve sayfalarını) gezip içindeki TÜM ürünleri çeker.
-
-    spec alanları (urls.json'da "type": "listing"):
-        url            sayfa adresi; çok sayfalıysa {page} içermeli (ör. .../page-{page}.html)
-        start_page     ilk sayfa numarası (varsayılan 1)
-        max_pages      en fazla kaç sayfa gezilsin (varsayılan 1)
-        item_selector  her ürün kutusunun CSS seçicisi
-        price_selector ürün kutusu İÇİNDEKİ fiyat seçicisi
-        link_selector  ürün kutusu içindeki bağlantı (varsayılan "a")
-        name_selector, name_attr, out_of_stock_selector  isteğe bağlı
-    """
+def scrape_listing(spec, session=None, delay=1.5, timeout=15, retries=3):
+    """Bir kategori/liste sayfasını (ve sayfalarını) gezip içindeki tüm kitapları çeker."""
     session = session or requests.Session()
     if hasattr(session, "headers"):
         session.headers.update(HEADERS)
@@ -253,6 +220,7 @@ def scrape_listing(spec, session=None, delay=2, timeout=15, retries=3):
     max_pages = int(spec.get("max_pages", 1)) if "{page}" in template else 1
     stamp = _now()
     records = []
+    cat_label = spec.get("category") or spec["url"]
 
     for page in range(start, start + max_pages):
         page_url = template.replace("{page}", str(page))
@@ -261,35 +229,40 @@ def scrape_listing(spec, session=None, delay=2, timeout=15, retries=3):
             break
         response = _get(page_url, session, timeout, retries)
         if response is None:
-            break  # sayfa yok (son sayfayı geçtik) ya da engellendik
+            break
         items = BeautifulSoup(response.content, "html.parser").select(spec["item_selector"])
         if not items:
-            print(f"[UYARI] Üründe kutusu bulunamadı (item_selector'ı kontrol edin): {page_url}")
+            print(f"[UYARI] Kitap kartı bulunamadı (item_selector kontrol edin): {page_url}")
             break
         found = [r for r in (_parse_item(i, spec, page_url, stamp) for i in items) if r]
-        print(f"  sayfa {page}: {len(found)} ürün")
+        print(f"  [{cat_label}] sayfa {page}: {len(found)} kitap")
         records.extend(found)
         time.sleep(delay)
     return records
 
 
-def mock_listing(spec):
-    """Liste sayfası için SAHTE çok ürünlü veri üretir (demo ve test için).
-    Ürünlerin temel fiyatı sabittir, her çalıştırmada etrafında dalgalanır."""
-    site = urlparse(spec["url"]).netloc or "mock.test"
-    stamp = _now()
+def scrape_all_sources(specs, delay=1.5):
+    """urls.json'daki hem tekil kitapları hem de kategori sayfalarını tarar.
+    Aynı taramada birden fazla kategoride çıkan kitapları URL'ye göre tekilleştirir.
+    """
+    session = requests.Session()
+    session.headers.update(HEADERS)
     records = []
-    for i in range(1, int(spec.get("mock_count", 40)) + 1):
-        base = 40 + random.Random(i).random() * 460
-        price = base * random.uniform(0.80, 1.15)
-        text = f"{price:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-        records.append(
-            {
-                "timestamp": stamp,
-                "name": f"Örnek Ürün {i:03d}",
-                "url": f"https://{site}/mock/urun-{i:03d}",
-                "price_raw": f"{text} TL",
-                "in_stock": random.random() > 0.1,
-            }
-        )
+    seen_urls = set()
+
+    for spec in specs:
+        if spec.get("type") == "listing":
+            batch = scrape_listing(spec, session=session, delay=delay)
+        else:
+            if not allowed_by_robots(spec["url"]):
+                print(f"[ATLANDI] robots.txt izin vermiyor: {spec['url']}")
+                continue
+            rec = scrape_product(spec, session=session)
+            batch = [rec] if rec else []
+            time.sleep(delay)
+
+        for rec in batch:
+            if rec["url"] not in seen_urls:
+                seen_urls.add(rec["url"])
+                records.append(rec)
     return records

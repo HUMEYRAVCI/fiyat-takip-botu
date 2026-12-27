@@ -1,10 +1,8 @@
-"""Ana çalıştırma dosyası: kazı -> temizle -> kaydet -> analiz et -> raporla.
+"""Ana çalıştırma dosyası: gerçek siteleri tara -> temizle -> kaydet -> analiz et -> raporla & bildir.
 
 Kullanım:
-    python main.py          # gerçek siteleri tarar
-    python main.py --demo   # sahte veriyle çalışır (geliştirme/test için)
+    python main.py
 """
-import argparse
 import json
 from pathlib import Path
 
@@ -17,17 +15,16 @@ import scraper
 
 BASE_DIR = Path(__file__).resolve().parent
 URLS_PATH = BASE_DIR / "urls.json"
-DEMO_HISTORY = BASE_DIR / "data" / "demo_prices.csv"  # sahte veri gerçek geçmişi bozmasın
 
 
 def load_products(path=URLS_PATH):
     """urls.json dosyasını okur ve temel hataları baştan yakalar.
-    target_price isteğe bağlıdır: verilmezse kitap önceki fiyatından düştüğünde bildirim üretir.
+    Hem tekil kitapları hem de 'type': 'listing' kategori kaynaklarını destekler.
     """
-    products = json.loads(Path(path).read_text(encoding="utf-8"))
-    for i, p in enumerate(products, start=1):
+    specs = json.loads(Path(path).read_text(encoding="utf-8"))
+    for i, p in enumerate(specs, start=1):
         if "url" not in p or not str(p["url"]).strip():
-            raise ValueError(f"urls.json: {i}. kitapta 'url' alanı eksik")
+            raise ValueError(f"urls.json: {i}. kayıtta 'url' alanı eksik")
         raw_target = p.get("target_price")
         if raw_target in (None, ""):
             p["target_price"] = None
@@ -35,31 +32,34 @@ def load_products(path=URLS_PATH):
             try:
                 p["target_price"] = float(raw_target)
             except (TypeError, ValueError):
-                raise ValueError(f"urls.json: {i}. kitapta 'target_price' sayı olmalı")
+                raise ValueError(f"urls.json: {i}. kayıtta 'target_price' sayı olmalı")
         p["category"] = str(p.get("category") or "Genel").strip() or "Genel"
         p.setdefault("name", p["url"])
-    return products
+    return specs
 
 
-def run(demo=False):
-    products = load_products()
+def run():
+    specs = load_products()
+    records = scraper.scrape_all_sources(specs)
+    print(f"Toplam {len(records)} gerçek kitap verisi çekildi.")
 
-    records = scraper.mock_scrape(products) if demo else scraper.scrape_all(products)
-    print(f"{len(records)}/{len(products)} kitap verisi çekildi.")
-
-    history_path = DEMO_HISTORY if demo else processor.HISTORY_PATH
     clean = processor.clean_records(records)
-    history = processor.append_history(clean, history_path)
-    analysis = processor.analyze(history, products)
+    history = processor.append_history(clean, processor.HISTORY_PATH)
+    tracked = processor.tracked_products(history, specs)
+    analysis = processor.analyze(history, tracked)
 
     if analysis.empty:
         print("Analiz edilecek veri yok.")
         return None
 
     alerts = processor.alert_mask(analysis)
-    for idx, r in analysis.iterrows():
-        alert = bool(alerts.loc[idx])
-        mark = "📉" if alert else ("↘️" if r["dropped"] else "  ")
+    hits = analysis[alerts]
+    print(f"Takip edilen toplam kitap: {len(analysis)} | Fiyatı düşen / fırsat: {len(hits)}")
+
+    # Çok kitap varsa terminal ekranını doldurmamak için yalnızca fiyatı düşenleri (ilk 25) listele
+    to_print = analysis if len(analysis) <= 20 else hits.head(25)
+    for idx, r in to_print.iterrows():
+        mark = "📉" if bool(alerts.loc[idx]) else ("↘️" if r["dropped"] else "  ")
         cat = r["category"] if "category" in r.index and pd.notna(r["category"]) else "Genel"
         if pd.notna(r["target_price"]):
             extra = f" (hedef {r['target_price']:.2f} TL)"
@@ -72,8 +72,8 @@ def run(demo=False):
     report = reporter.generate_report(analysis, history)
     if report:
         print(f"Rapor oluşturuldu: {report}")
-        sent = notifier.notify(analysis, report, dry_run=demo)
-        if sent and sent != ["dry-run"]:
+        sent = notifier.notify(analysis, report)
+        if sent:
             print("Bildirim gönderildi: " + ", ".join(sent))
     else:
         print("Fiyatı düşen yeni kitap yok, rapor üretilmedi.")
@@ -81,6 +81,4 @@ def run(demo=False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Akıllı Kitap Fiyat Takip Botu")
-    parser.add_argument("--demo", action="store_true", help="sahte veriyle çalıştır")
-    run(demo=parser.parse_args().demo)
+    run()

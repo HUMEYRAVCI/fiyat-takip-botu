@@ -1,4 +1,4 @@
-"""Streamlit panosu: kitap fiyatlarını, kategorileri, grafikleri ve raporları tarayıcıda gösterir.
+"""Streamlit panosu: gerçek kitap fiyatlarını, kategorileri, grafikleri ve raporları gösterir.
 
 Çalıştırmak için:  streamlit run app.py
 """
@@ -16,12 +16,17 @@ import processor
 import reporter
 
 BOOK_CATEGORIES = [
-    "Dünya Klasikleri",
-    "Türk Edebiyatı",
-    "Modern Klasikler",
-    "Distopya",
-    "Bilim & Felsefe",
+    "Edebiyat",
+    "Çocuk Kitapları",
+    "Sınav",
     "Kişisel Gelişim",
+    "Bilgisayar",
+    "Kültür",
+    "Tarih",
+    "Felsefe-Düşünce",
+    "Psikoloji",
+    "Ders Kitapları",
+    "Siyaset",
     "Genel",
 ]
 
@@ -29,38 +34,36 @@ st.set_page_config(page_title="Kitap Fiyat Takip Botu", page_icon="📚", layout
 st.title("📚 Akıllı Kitap Fiyat ve Stok Takip Botu")
 
 # ---------- Kenar çubuğu ----------
-st.sidebar.header("⚙️ Ayarlar")
-demo = st.sidebar.radio("Veri kaynağı", ["Gerçek veri", "Demo (sahte) veri"]) == "Demo (sahte) veri"
-history_path = main.DEMO_HISTORY if demo else processor.HISTORY_PATH
-
-if st.sidebar.button("🔄 Şimdi tara", width="stretch"):
+st.sidebar.header("⚙️ Canlı Tarama")
+if st.sidebar.button("🔄 Gerçek siteleri şimdi tara", width="stretch"):
     log = io.StringIO()
-    with st.spinner("Kitap fiyatları taranıyor..."), contextlib.redirect_stdout(log):
+    with st.spinner("Kitapyurdu kategorileri taranıyor (~20 sn)..."), contextlib.redirect_stdout(log):
         try:
-            main.run(demo=demo)
-        except Exception as err:  # arayüz çökmesin
+            main.run()
+        except Exception as err:
             print(f"[HATA] {err}")
     st.session_state["last_log"] = log.getvalue()
     st.rerun()
 
-# ---------- Veri ----------
+# ---------- Gerçek Veri ----------
 try:
-    products = main.load_products()
+    specs = main.load_products()
 except (ValueError, FileNotFoundError) as err:
     st.error(f"urls.json okunamadı: {err}")
     st.stop()
 
-history = processor.load_history(history_path)
-analysis = processor.analyze(history, products)
+history = processor.load_history(processor.HISTORY_PATH)
+tracked = processor.tracked_products(history, specs)
+analysis = processor.analyze(history, tracked)
 
 available_categories = sorted(
-    {p.get("category", "Genel") for p in products}
+    {s.get("category", "Genel") for s in specs}
     | (set(analysis["category"].dropna().unique()) if not analysis.empty and "category" in analysis else set())
 )
 
 st.sidebar.header("🔎 Filtreler")
 selected_category = st.sidebar.selectbox("Kategori", ["Tümü"] + available_categories)
-name_filter = st.sidebar.text_input("Kitap adı içeriyor")
+name_filter = st.sidebar.text_input("Kitap adı ara")
 max_price = st.sidebar.number_input("En yüksek fiyat (0 = sınırsız)", min_value=0.0, value=0.0, step=10.0)
 only_in_stock = st.sidebar.checkbox("Sadece stokta olanlar")
 only_dropped = st.sidebar.checkbox("Sadece fiyatı düşenler")
@@ -69,12 +72,12 @@ if "last_log" in st.session_state:
     with st.expander("Son tarama çıktısı", expanded=False):
         st.code(st.session_state["last_log"] or "(çıktı yok)")
 
-tab_products, tab_add, tab_reports = st.tabs(["📊 Kitaplar", "➕ Kitap Ekle / Düzenle", "📄 Raporlar"])
+tab_products, tab_add, tab_reports = st.tabs(["📊 Kitaplar", "➕ Özel Kitap Ekle", "📄 Raporlar"])
 
 # ---------- Kitaplar ----------
 with tab_products:
     if analysis.empty:
-        st.info("Henüz veri yok. Soldaki **🔄 Şimdi tara** düğmesine basın.")
+        st.info("Henüz gerçek tarama verisi yok. Soldaki **🔄 Gerçek siteleri şimdi tara** düğmesine basın.")
     else:
         view = analysis.copy()
         if selected_category != "Tümü":
@@ -90,10 +93,11 @@ with tab_products:
 
         last_scan = history["timestamp"].max()
         drop_count = int((analysis["dropped"] | processor.alert_mask(analysis)).sum())
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Takip edilen kitap", len(analysis))
-        c2.metric("Fiyatı düşen / Fırsat", drop_count)
-        c3.metric("Son tarama", f"{last_scan:%d.%m.%Y %H:%M}")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Takip edilen gerçek kitap", len(analysis))
+        c2.metric("Kategori sayısı", analysis["category"].nunique())
+        c3.metric("Fiyatı düşen / Fırsat", drop_count)
+        c4.metric("Son tarama", f"{last_scan:%d.%m.%Y %H:%M}")
 
         table = pd.DataFrame(
             {
@@ -112,6 +116,7 @@ with tab_products:
                     else "👀 Takipte",
                     axis=1,
                 ),
+                "Link": view["url"],
             }
         )
         st.dataframe(
@@ -123,6 +128,7 @@ with tab_products:
                 "Önceki Fiyat": st.column_config.NumberColumn(format="%.2f TL"),
                 "Değişim %": st.column_config.NumberColumn(format="%+.1f%%"),
                 "En Düşük": st.column_config.NumberColumn(format="%.2f TL"),
+                "Link": st.column_config.LinkColumn("Mağaza Linki", display_text="Siteye Git ↗"),
             },
         )
 
@@ -140,25 +146,30 @@ with tab_products:
                 hide_index=True, width="stretch",
             )
 
-        st.subheader("📈 Fiyat geçmişi")
-        cols = st.columns(2)
-        for i, (_, r) in enumerate(view.iterrows()):
-            h = history[history["url"] == r["url"]]
-            if h.empty:
-                continue
-            png = base64.b64decode(reporter.make_price_chart(h, f"{r['name']} ({r['category']})", r["target_price"]))
-            cols[i % 2].image(png, width="stretch")
+        st.subheader("📈 Kitap Fiyat Geçmişi")
+        if not view.empty:
+            view_reset = view.reset_index(drop=True)
+            labels = [
+                f"[{r['category']}] {r['name']} — {r['current_price']:.2f} TL"
+                for _, r in view_reset.iterrows()
+            ]
+            chosen_idx = st.selectbox("Grafiğini incelemek istediğiniz kitabı seçin", range(len(labels)), format_func=lambda i: labels[i])
+            chosen = view_reset.iloc[chosen_idx]
+            h = history[history["url"] == chosen["url"]]
+            if not h.empty:
+                png = base64.b64decode(reporter.make_price_chart(h, f"{chosen['name']} ({chosen['category']})", chosen["target_price"]))
+                st.image(png)
 
-# ---------- Kitap ekle / düzenle ----------
+# ---------- Özel kitap ekle ----------
 with tab_add:
-    st.subheader("Yeni kitap ekle")
+    st.subheader("Özel tekil kitap ekle")
     with st.form("add_product", clear_on_submit=True):
         name = st.text_input("Kitap adı")
         category = st.selectbox("Kategori", BOOK_CATEGORIES)
         url = st.text_input("Kitap sayfası adresi (https://...)")
         price_sel = st.text_input(
             "Fiyat CSS seçicisi",
-            value="auto",
+            value="span.ky-product-sell-price",
             help="Kitapyurdu için 'span.ky-product-sell-price', JSON-LD destekleyen diğer siteler için 'auto' yazabilirsiniz.",
         )
         name_sel = st.text_input("Kitap adı CSS seçicisi (isteğe bağlı)", placeholder="h1.pr_header__heading")
@@ -168,17 +179,17 @@ with tab_add:
             value=0.0,
             step=10.0,
         )
-        group = st.text_input("Mağaza karşılaştırma grubu (isteğe bağlı, aynı kitap için aynı yazın)")
+        group = st.text_input("Mağaza karşılaştırma grubu (isteğe bağlı)")
         submitted = st.form_submit_button("Kitabı ekle")
 
     if submitted:
         if not url.startswith("http") or not price_sel.strip():
             st.error("Geçerli bir adres (http ile başlamalı) ve fiyat seçicisi gerekli.")
-        elif any(p["url"] == url for p in products):
+        elif any(p["url"] == url.strip() for p in specs):
             st.warning("Bu kitap adresi zaten takip ediliyor.")
         else:
             entry = {
-                "name": name.strip() or url,
+                "name": name.strip() or url.strip(),
                 "category": category,
                 "url": url.strip(),
                 "price_selector": price_sel.strip(),
@@ -192,16 +203,21 @@ with tab_add:
             raw = json.loads(main.URLS_PATH.read_text(encoding="utf-8"))
             raw.append(entry)
             main.URLS_PATH.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            st.success("Kitap eklendi. Sonraki taramada takibe alınacak.")
+            st.success("Kitap eklendi. Sonraki canlı taramada takibe alınacak.")
 
-    st.subheader("Mevcut kitabı düzenle")
-    if products:
-        names = [f"[{p.get('category', 'Genel')}] {p.get('name', p['url'])}" for p in products]
-        choice = st.selectbox("Kitap seçin", range(len(products)), format_func=lambda i: names[i])
-        current_cat = products[choice].get("category", "Genel")
+    manual_items = [(i, p) for i, p in enumerate(specs) if p.get("type") != "listing"]
+    if manual_items:
+        st.subheader("Tekil kitabı düzenle")
+        choice_idx = st.selectbox(
+            "Kitap seçin",
+            range(len(manual_items)),
+            format_func=lambda k: f"[{manual_items[k][1].get('category', 'Genel')}] {manual_items[k][1].get('name', manual_items[k][1]['url'])}",
+        )
+        orig_index, item = manual_items[choice_idx]
+        current_cat = item.get("category", "Genel")
         cat_options = BOOK_CATEGORIES if current_cat in BOOK_CATEGORIES else [current_cat] + BOOK_CATEGORIES
         new_cat = st.selectbox("Kategori", cat_options, index=cat_options.index(current_cat), key="edit_cat")
-        current_target = float(products[choice]["target_price"]) if products[choice].get("target_price") is not None else 0.0
+        current_target = float(item["target_price"]) if item.get("target_price") is not None else 0.0
         new_target = st.number_input(
             "İsteğe bağlı hedef fiyat (0 = otomatik fiyat düşüşü takibi)",
             min_value=0.0,
@@ -211,11 +227,11 @@ with tab_add:
         )
         if st.button("Değişiklikleri kaydet"):
             raw = json.loads(main.URLS_PATH.read_text(encoding="utf-8"))
-            raw[choice]["category"] = new_cat
+            raw[orig_index]["category"] = new_cat
             if new_target > 0:
-                raw[choice]["target_price"] = new_target
+                raw[orig_index]["target_price"] = new_target
             else:
-                raw[choice].pop("target_price", None)
+                raw[orig_index].pop("target_price", None)
             main.URLS_PATH.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             st.success("Kitap bilgileri güncellendi.")
             st.rerun()
@@ -234,7 +250,7 @@ with tab_reports:
         st.download_button("⬇️ HTML olarak indir", content, file_name=selected.name, mime="text/html")
         if hasattr(st, "iframe"):
             st.iframe(selected, height=800)
-        else:  # eski Streamlit sürümleri için
+        else:
             from streamlit.components.v1 import html as render_html
 
             render_html(content, height=800, scrolling=True)

@@ -1,4 +1,4 @@
-"""Otomatik raporlama modülü: CSV + grafikli modern HTML fiyat takip raporu."""
+"""Otomatik raporlama modülü: CSV + grafikli modern HTML kitap fiyat takip raporu."""
 import base64
 import io
 from datetime import datetime, timedelta
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # ekransız ortamda da grafik çizebilmek için
+matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -16,7 +16,7 @@ from matplotlib.ticker import FuncFormatter
 from processor import alert_mask, compare_sites
 
 REPORTS_DIR = Path(__file__).resolve().parent / "reports"
-
+MAX_CHARTS = 20  # Çok sayıda kitapta raporun hızlı üretilmesi için üst grafik sınırı
 BLUE, RED, GREEN = "#2563eb", "#dc2626", "#16a34a"
 
 
@@ -34,7 +34,7 @@ def _pct(value):
 
 
 def make_price_chart(product_history, name, target=None):
-    """Bir ürünün fiyat geçmişi grafiğini PNG olarak (base64 metni) döndürür."""
+    """Bir kitabın fiyat geçmişi grafiğini PNG (base64) olarak döndürür."""
     h = product_history.sort_values("timestamp")
     times = pd.to_datetime(h["timestamp"])
     prices = h["price"].astype(float)
@@ -43,22 +43,13 @@ def make_price_chart(product_history, name, target=None):
     fig.patch.set_facecolor("#ffffff")
     ax.set_facecolor("#ffffff")
 
-    ax.plot(
-        times,
-        prices,
-        marker="o",
-        color=BLUE,
-        linewidth=2.2,
-        markersize=6,
-        label="Fiyat",
-    )
+    ax.plot(times, prices, marker="o", color=BLUE, linewidth=2.2, markersize=6, label="Fiyat")
 
     low, high = float(prices.min()), float(prices.max())
     span = high - low
     pad = span * 0.25 if span > 0 else max(high * 0.08, 5.0)
     ax.set_ylim(max(0, low - pad), high + pad)
 
-    # Tek kayıt varsa veya aralık çok kısaysa tarih eksenini yıllara yayma
     if len(times) == 1 or (times.iloc[-1] - times.iloc[0]).total_seconds() < 3600:
         center = times.iloc[-1]
         ax.set_xlim(center - timedelta(hours=2), center + timedelta(hours=2))
@@ -69,7 +60,6 @@ def make_price_chart(product_history, name, target=None):
         ax.xaxis.set_major_locator(locator)
         ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
 
-    # Görülen en ucuz fiyatı işaretle
     i_min = prices.idxmin()
     ax.scatter(
         times.loc[i_min],
@@ -80,7 +70,6 @@ def make_price_chart(product_history, name, target=None):
         label=f"Görülen en ucuz ({_num(prices.loc[i_min])} TL)",
     )
 
-    # Son fiyat etiketi
     ax.annotate(
         f"{_num(prices.iloc[-1])} TL",
         (times.iloc[-1], prices.iloc[-1]),
@@ -139,8 +128,16 @@ def _build_html(analysis, charts, stamp):
     deal_count = int(deal_mask.sum())
     in_stock_count = int(analysis["in_stock"].sum()) if "in_stock" in analysis else 0
 
+    # Çok kitaplı katalog taramalarında tabloyu fiyatı düşen/fırsat kitaplarına odakla
+    if total_count > 50 and deal_count > 0:
+        table_df = analysis[deal_mask].sort_values("change_pct", na_position="last")
+        subtitle = f"Toplam {total_count} gerçek kitap tarandı — fiyatı düşen {len(table_df)} kitap listeleniyor"
+    else:
+        table_df = analysis
+        subtitle = "Takip edilen kitapların güncel mağaza fiyatları ve indirim durumu"
+
     rows = []
-    for idx, r in analysis.iterrows():
+    for idx, r in table_df.iterrows():
         row_cls = "deal-row" if bool(deal_mask.loc[idx]) else ""
         url = escape(str(r["url"]))
         name = escape(str(r["name"]))
@@ -166,7 +163,7 @@ def _build_html(analysis, charts, stamp):
     cards = "".join(
         f"<div class='chart-card'><img alt='{escape(str(r['name']))} fiyat grafiği' "
         f"src='data:image/png;base64,{charts[r['url']]}'></div>"
-        for _, r in analysis.iterrows()
+        for _, r in table_df.iterrows()
         if r["url"] in charts
     )
 
@@ -186,7 +183,7 @@ def _build_html(analysis, charts, stamp):
             "<section class='section'>"
             "<h2 class='section-title'>Mağaza Karşılaştırması</h2>"
             "<div class='table-card'><div class='table-wrap'><table>"
-            "<thead><tr><th>Kitap / Ürün</th><th>En Ucuz Mağaza</th><th>Diğer Mağaza</th><th>Tasarruf</th></tr></thead>"
+            "<thead><tr><th>Kitap</th><th>En Ucuz Mağaza</th><th>Diğer Mağaza</th><th>Tasarruf</th></tr></thead>"
             f"<tbody>{crow}</tbody></table></div></div></section>"
         )
 
@@ -202,7 +199,7 @@ def _build_html(analysis, charts, stamp):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fiyat Takip Listem</title>
+<title>Kitap Fiyat Takip Raporu</title>
 <style>
   :root {{
     --bg: #f6f8fb;
@@ -222,223 +219,52 @@ def _build_html(analysis, charts, stamp):
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     line-height: 1.5;
   }}
-  .container {{
-    max-width: 1140px;
-    margin: 0 auto;
-  }}
-  .header {{
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 16px;
-    margin-bottom: 24px;
-  }}
-  .header h1 {{
-    margin: 0;
-    font-size: 1.75rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }}
-  .subtitle {{
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 0.92rem;
-  }}
-  .timestamp {{
-    background: var(--surface);
-    border: 1px solid var(--border);
-    padding: 8px 14px;
-    border-radius: 999px;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }}
-  .stats {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 14px;
-    margin-bottom: 24px;
-  }}
-  .stat-card {{
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 16px 20px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  }}
-  .stat-label {{
-    font-size: 0.8rem;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-weight: 600;
-  }}
-  .stat-value {{
-    margin-top: 6px;
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--text);
-  }}
-  .stat-value.highlight {{
-    color: var(--deal-text);
-  }}
-  .table-card {{
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
-    overflow: hidden;
-  }}
-  .table-wrap {{
-    overflow-x: auto;
-  }}
-  table {{
-    width: 100%;
-    border-collapse: collapse;
-    min-width: 720px;
-  }}
-  thead th {{
-    background: #f8fafc;
-    color: #475569;
-    font-size: 0.78rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    padding: 14px 18px;
-    text-align: left;
-    border-bottom: 1px solid var(--border);
-  }}
-  tbody td {{
-    padding: 15px 18px;
-    border-bottom: 1px solid #f1f5f9;
-    vertical-align: middle;
-    font-size: 0.94rem;
-  }}
-  tbody tr:last-child td {{
-    border-bottom: none;
-  }}
-  tbody tr:hover {{
-    background: #f8fafc;
-  }}
-  tbody tr.deal-row {{
-    background: #f0fdf4;
-  }}
-  tbody tr.deal-row:hover {{
-    background: #dcfce7;
-  }}
-  .product-cell {{
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }}
-  .product-name {{
-    color: var(--text);
-    text-decoration: none;
-    font-weight: 600;
-  }}
-  .product-name:hover {{
-    color: var(--accent);
-  }}
-  .visit-link {{
-    font-size: 0.8rem;
-    color: var(--accent);
-    text-decoration: none;
-    width: fit-content;
-  }}
-  .visit-link:hover {{
-    text-decoration: underline;
-  }}
-  .cat-tag {{
-    display: inline-block;
-    background: #eef2ff;
-    color: #3730a3;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.8rem;
-    font-weight: 600;
-    white-space: nowrap;
-  }}
-  .site-tag {{
-    display: inline-block;
-    background: #f1f5f9;
-    color: #334155;
-    padding: 4px 10px;
-    border-radius: 8px;
-    font-size: 0.82rem;
-    font-weight: 500;
-  }}
-  .price-now {{
-    font-weight: 700;
-    color: var(--text);
-    white-space: nowrap;
-  }}
-  .price-muted {{
-    color: var(--muted);
-    white-space: nowrap;
-  }}
-  .price-low {{
-    font-weight: 600;
-    color: var(--deal-text);
-    white-space: nowrap;
-  }}
-  .stock {{
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.84rem;
-    font-weight: 600;
-  }}
-  .stock::before {{
-    content: "";
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }}
+  .container {{ max-width: 1140px; margin: 0 auto; }}
+  .header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 24px; }}
+  .header h1 {{ margin: 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; }}
+  .subtitle {{ margin: 4px 0 0; color: var(--muted); font-size: 0.92rem; }}
+  .timestamp {{ background: var(--surface); border: 1px solid var(--border); padding: 8px 14px; border-radius: 999px; font-size: 0.85rem; color: var(--muted); }}
+  .stats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 24px; }}
+  .stat-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 20px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }}
+  .stat-label {{ font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }}
+  .stat-value {{ margin-top: 6px; font-size: 1.5rem; font-weight: 700; color: var(--text); }}
+  .stat-value.highlight {{ color: var(--deal-text); }}
+  .table-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04); overflow: hidden; }}
+  .table-wrap {{ overflow-x: auto; }}
+  table {{ width: 100%; border-collapse: collapse; min-width: 720px; }}
+  thead th {{ background: #f8fafc; color: #475569; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 14px 18px; text-align: left; border-bottom: 1px solid var(--border); }}
+  tbody td {{ padding: 15px 18px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; font-size: 0.94rem; }}
+  tbody tr:last-child td {{ border-bottom: none; }}
+  tbody tr:hover {{ background: #f8fafc; }}
+  tbody tr.deal-row {{ background: #f0fdf4; }}
+  tbody tr.deal-row:hover {{ background: #dcfce7; }}
+  .product-cell {{ display: flex; flex-direction: column; gap: 3px; }}
+  .product-name {{ color: var(--text); text-decoration: none; font-weight: 600; }}
+  .product-name:hover {{ color: var(--accent); }}
+  .visit-link {{ font-size: 0.8rem; color: var(--accent); text-decoration: none; width: fit-content; }}
+  .visit-link:hover {{ text-decoration: underline; }}
+  .cat-tag {{ display: inline-block; background: #eef2ff; color: #3730a3; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }}
+  .site-tag {{ display: inline-block; background: #f1f5f9; color: #334155; padding: 4px 10px; border-radius: 8px; font-size: 0.82rem; font-weight: 500; }}
+  .price-now {{ font-weight: 700; color: var(--text); white-space: nowrap; }}
+  .price-muted {{ color: var(--muted); white-space: nowrap; }}
+  .price-low {{ font-weight: 600; color: var(--deal-text); white-space: nowrap; }}
+  .stock {{ display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; font-weight: 600; }}
+  .stock::before {{ content: ""; width: 7px; height: 7px; border-radius: 50%; }}
   .stock-in {{ color: #15803d; }}
   .stock-in::before {{ background: #22c55e; }}
   .stock-out {{ color: #b91c1c; }}
   .stock-out::before {{ background: #ef4444; }}
-  .badge {{
-    display: inline-block;
-    padding: 5px 11px;
-    border-radius: 999px;
-    font-size: 0.8rem;
-    font-weight: 600;
-    white-space: nowrap;
-  }}
+  .badge {{ display: inline-block; padding: 5px 11px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }}
   .badge-deal {{ background: #d1fae5; color: #065f46; }}
   .badge-good {{ background: #dbeafe; color: #1e40af; }}
   .badge-drop {{ background: #fef3c7; color: #92400e; }}
   .badge-watch {{ background: #f1f5f9; color: #475569; }}
-  .section {{
-    margin-top: 32px;
-  }}
-  .section-title {{
-    margin: 0 0 14px;
-    font-size: 1.2rem;
-    font-weight: 700;
-    color: var(--text);
-  }}
-  .chart-grid {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
-    gap: 18px;
-  }}
-  .chart-card {{
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 14px;
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-  }}
-  .chart-card img {{
-    width: 100%;
-    height: auto;
-    display: block;
-  }}
-  @media (max-width: 600px) {{
-    .chart-grid {{ grid-template-columns: 1fr; }}
-  }}
+  .section {{ margin-top: 32px; }}
+  .section-title {{ margin: 0 0 14px; font-size: 1.2rem; font-weight: 700; color: var(--text); }}
+  .chart-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 18px; }}
+  .chart-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04); }}
+  .chart-card img {{ width: 100%; height: auto; display: block; }}
+  @media (max-width: 600px) {{ .chart-grid {{ grid-template-columns: 1fr; }} }}
 </style>
 </head>
 <body>
@@ -446,7 +272,7 @@ def _build_html(analysis, charts, stamp):
     <header class="header">
       <div>
         <h1>Fiyat Takip Listem</h1>
-        <p class="subtitle">Takip edilen kitapların güncel mağaza fiyatları ve indirim durumu</p>
+        <p class="subtitle">{escape(subtitle)}</p>
       </div>
       <div class="timestamp">Son kontrol: {stamp}</div>
     </header>
@@ -496,16 +322,16 @@ def _build_html(analysis, charts, stamp):
 
 
 def generate_report(analysis, history=None, out_dir=REPORTS_DIR):
-    """En az bir ürün belirlenen fiyata YENİ düştüyse CSV + HTML rapor üretir
-    (aynı ürün için her çalıştırmada tekrar rapor çıkmaz). Üretilmezse None döner.
-    `history` verilirse rapora her ürün için fiyat grafiği eklenir."""
+    """En az bir kitapta fiyat düşüşü veya hedefe ulaşma varsa CSV + HTML rapor üretir."""
     hits = analysis[alert_mask(analysis)]
     if hits.empty:
         return None
 
     charts = {}
     if history is not None:
-        for _, r in analysis.iterrows():
+        # Küçük listelerde tüm kitaplar, büyük kataloglarda en çok düşen ilk MAX_CHARTS kitap çizilir
+        chart_rows = analysis if len(analysis) <= MAX_CHARTS else hits.sort_values("change_pct", na_position="last").head(MAX_CHARTS)
+        for _, r in chart_rows.iterrows():
             h = history[history["url"] == r["url"]]
             if not h.empty:
                 charts[r["url"]] = make_price_chart(h, r["name"], r["target_price"])

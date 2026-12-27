@@ -19,19 +19,60 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 
+try:
+    from curl_cffi import requests as _cffi_requests
+except ImportError:
+    _cffi_requests = None
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/125.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+_BROWSER_LANG_HEADERS = {
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 _ROBOTS_CACHE = {}
+
+_HTTP_ERRORS = (requests.HTTPError,)
+_REQ_ERRORS = (requests.RequestException,)
+if _cffi_requests is not None:
+    _cffi_http = getattr(_cffi_requests, "HTTPError", None)
+    _cffi_req = getattr(_cffi_requests, "RequestsError", None)
+    if _cffi_http:
+        _HTTP_ERRORS = _HTTP_ERRORS + (_cffi_http,)
+    if _cffi_req:
+        _REQ_ERRORS = _REQ_ERRORS + (_cffi_req,)
 
 
 def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _new_session():
+    """Kuruluysa Chrome TLS parmak izli curl_cffi oturumu, yoksa standart requests oturumu açar."""
+    if _cffi_requests is not None:
+        session = _cffi_requests.Session(impersonate="chrome")
+        session.headers.update(_BROWSER_LANG_HEADERS)
+        return session
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    return session
+
+
+def _prepare_session(session):
+    """Dışarıdan oturum verilmezse yenisini oluşturur; verilen oturuma dil başlığı ekler."""
+    if session is None:
+        return _new_session()
+    if isinstance(session, requests.Session):
+        session.headers.update(HEADERS)
+    elif hasattr(session, "headers"):
+        session.headers.setdefault("Accept-Language", _BROWSER_LANG_HEADERS["Accept-Language"])
+    return session
 
 
 def _canonical_url(url):
@@ -42,14 +83,15 @@ def _canonical_url(url):
     return url
 
 
-def allowed_by_robots(url):
+def allowed_by_robots(url, session=None):
     """Sitenin robots.txt dosyası bu sayfanın çekilmesine izin veriyor mu?"""
     parts = urlparse(url)
     base = f"{parts.scheme}://{parts.netloc}"
     if base not in _ROBOTS_CACHE:
         parser = RobotFileParser()
         try:
-            response = requests.get(f"{base}/robots.txt", headers=HEADERS, timeout=10)
+            client = _prepare_session(session)
+            response = client.get(f"{base}/robots.txt", timeout=10)
             if response.status_code == 200:
                 parser.parse(response.text.splitlines())
             else:
@@ -115,12 +157,18 @@ def _get(url, session, timeout, retries):
             response = session.get(url, timeout=timeout)
             response.raise_for_status()
             return response
-        except requests.HTTPError as err:
-            status = err.response.status_code if err.response is not None else None
+        except _HTTP_ERRORS as err:
+            resp = getattr(err, "response", None)
+            status = getattr(resp, "status_code", None)
             print(f"[HATA] {url} -> HTTP {status}")
             if status in (403, 404):
                 return None
-        except requests.RequestException as err:
+        except _REQ_ERRORS as err:
+            resp = getattr(err, "response", None)
+            status = getattr(resp, "status_code", None)
+            if status in (403, 404):
+                print(f"[HATA] {url} -> HTTP {status}")
+                return None
             print(f"[UYARI] {url} deneme {attempt}/{retries}: {err}")
         if attempt < retries:
             time.sleep(2 * attempt)
@@ -129,9 +177,7 @@ def _get(url, session, timeout, retries):
 
 def scrape_product(product, session=None, timeout=15, retries=3):
     """Tek bir ürün sayfasını çeker. Başarısız olursa None döndürür."""
-    session = session or requests.Session()
-    if hasattr(session, "headers"):
-        session.headers.update(HEADERS)
+    session = _prepare_session(session)
 
     response = _get(product["url"], session, timeout, retries)
     if response is None:
@@ -175,10 +221,10 @@ def scrape_product(product, session=None, timeout=15, retries=3):
 
 def scrape_all(products, delay=1.5):
     """Tekil ürün listesini sırayla çeker."""
-    session = requests.Session()
+    session = _new_session()
     records = []
     for product in products:
-        if not allowed_by_robots(product["url"]):
+        if not allowed_by_robots(product["url"], session=session):
             print(f"[ATLANDI] robots.txt izin vermiyor: {product['url']}")
             continue
         record = scrape_product(product, session=session)
@@ -211,9 +257,7 @@ def _parse_item(item, spec, page_url, stamp):
 
 def scrape_listing(spec, session=None, delay=1.5, timeout=15, retries=3):
     """Bir kategori/liste sayfasını (ve sayfalarını) gezip içindeki tüm kitapları çeker."""
-    session = session or requests.Session()
-    if hasattr(session, "headers"):
-        session.headers.update(HEADERS)
+    session = _prepare_session(session)
 
     template = spec["url"]
     start = int(spec.get("start_page", 1))
@@ -224,7 +268,7 @@ def scrape_listing(spec, session=None, delay=1.5, timeout=15, retries=3):
 
     for page in range(start, start + max_pages):
         page_url = template.replace("{page}", str(page))
-        if not allowed_by_robots(page_url):
+        if not allowed_by_robots(page_url, session=session):
             print(f"[ATLANDI] robots.txt izin vermiyor: {page_url}")
             break
         response = _get(page_url, session, timeout, retries)
@@ -245,8 +289,7 @@ def scrape_all_sources(specs, delay=1.5):
     """urls.json'daki hem tekil kitapları hem de kategori sayfalarını tarar.
     Aynı taramada birden fazla kategoride çıkan kitapları URL'ye göre tekilleştirir.
     """
-    session = requests.Session()
-    session.headers.update(HEADERS)
+    session = _new_session()
     records = []
     seen_urls = set()
 
@@ -254,7 +297,7 @@ def scrape_all_sources(specs, delay=1.5):
         if spec.get("type") == "listing":
             batch = scrape_listing(spec, session=session, delay=delay)
         else:
-            if not allowed_by_robots(spec["url"]):
+            if not allowed_by_robots(spec["url"], session=session):
                 print(f"[ATLANDI] robots.txt izin vermiyor: {spec['url']}")
                 continue
             rec = scrape_product(spec, session=session)

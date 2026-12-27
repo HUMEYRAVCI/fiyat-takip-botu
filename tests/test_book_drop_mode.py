@@ -2,6 +2,7 @@
 import json
 
 import pandas as pd
+import requests
 from bs4 import BeautifulSoup
 
 import main
@@ -92,3 +93,23 @@ def test_multi_category_listing_and_canonical_url(tmp_path):
     assert len(tracked) == 1
     assert tracked[0]["category"] == "Bilgisayar"
     assert tracked[0]["target_price"] is None
+
+
+def test_get_stops_immediately_on_403():
+    calls = []
+
+    class FakeResp403:
+        status_code = 403
+
+        def raise_for_status(self):
+            err = requests.HTTPError("403 Forbidden")
+            err.response = self
+            raise err
+
+    class FakeSession:
+        def get(self, url, timeout=15):
+            calls.append(url)
+            return FakeResp403()
+
+    assert scraper._get("https://example.com", FakeSession(), timeout=5, retries=3) is None
+    assert len(calls) == 1

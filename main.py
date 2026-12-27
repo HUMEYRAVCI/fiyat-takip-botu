@@ -43,6 +43,10 @@ def run():
     records = scraper.scrape_all_sources(specs)
     print(f"Toplam {len(records)} gerçek kitap verisi çekildi.")
 
+    if not records:
+        print("[HATA] Hiç gerçek kitap verisi çekilemedi (site erişim engeli veya ağ hatası).")
+        return None
+
     clean = processor.clean_records(records)
     history = processor.append_history(clean, processor.HISTORY_PATH)
     tracked = processor.tracked_products(history, specs)
@@ -81,4 +85,5 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if run() is None:
+        raise SystemExit(1)

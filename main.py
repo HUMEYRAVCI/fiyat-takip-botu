@@ -8,6 +8,8 @@ import argparse
 import json
 from pathlib import Path
 
+import pandas as pd
+
 import notifier
 import processor
 import reporter
@@ -19,16 +21,22 @@ DEMO_HISTORY = BASE_DIR / "data" / "demo_prices.csv"  # sahte veri gerçek geçm
 
 
 def load_products(path=URLS_PATH):
-    """urls.json dosyasını okur ve temel hataları baştan yakalar."""
+    """urls.json dosyasını okur ve temel hataları baştan yakalar.
+    target_price isteğe bağlıdır: verilmezse kitap önceki fiyatından düştüğünde bildirim üretir.
+    """
     products = json.loads(Path(path).read_text(encoding="utf-8"))
     for i, p in enumerate(products, start=1):
-        for key in ("url", "target_price"):
-            if key not in p:
-                raise ValueError(f"urls.json: {i}. üründe '{key}' alanı eksik")
-        try:
-            p["target_price"] = float(p["target_price"])
-        except (TypeError, ValueError):
-            raise ValueError(f"urls.json: {i}. üründe 'target_price' sayı olmalı")
+        if "url" not in p or not str(p["url"]).strip():
+            raise ValueError(f"urls.json: {i}. kitapta 'url' alanı eksik")
+        raw_target = p.get("target_price")
+        if raw_target in (None, ""):
+            p["target_price"] = None
+        else:
+            try:
+                p["target_price"] = float(raw_target)
+            except (TypeError, ValueError):
+                raise ValueError(f"urls.json: {i}. kitapta 'target_price' sayı olmalı")
+        p["category"] = str(p.get("category") or "Genel").strip() or "Genel"
         p.setdefault("name", p["url"])
     return products
 
@@ -37,7 +45,7 @@ def run(demo=False):
     products = load_products()
 
     records = scraper.mock_scrape(products) if demo else scraper.scrape_all(products)
-    print(f"{len(records)}/{len(products)} ürün verisi çekildi.")
+    print(f"{len(records)}/{len(products)} kitap verisi çekildi.")
 
     history_path = DEMO_HISTORY if demo else processor.HISTORY_PATH
     clean = processor.clean_records(records)
@@ -48,9 +56,18 @@ def run(demo=False):
         print("Analiz edilecek veri yok.")
         return None
 
-    for _, r in analysis.iterrows():
-        mark = "🎯" if r["newly_below"] else ("📉" if r["dropped"] else "  ")
-        print(f"{mark} {r['name']}: {r['current_price']:.2f} (hedef {r['target_price']:.2f})")
+    alerts = processor.alert_mask(analysis)
+    for idx, r in analysis.iterrows():
+        alert = bool(alerts.loc[idx])
+        mark = "📉" if alert else ("↘️" if r["dropped"] else "  ")
+        cat = r["category"] if "category" in r.index and pd.notna(r["category"]) else "Genel"
+        if pd.notna(r["target_price"]):
+            extra = f" (hedef {r['target_price']:.2f} TL)"
+        elif pd.notna(r["previous_price"]):
+            extra = f" (önceki {r['previous_price']:.2f} TL)"
+        else:
+            extra = " (ilk kayıt)"
+        print(f"{mark} [{cat}] {r['name']}: {r['current_price']:.2f} TL{extra}")
 
     report = reporter.generate_report(analysis, history)
     if report:
@@ -59,11 +76,11 @@ def run(demo=False):
         if sent and sent != ["dry-run"]:
             print("Bildirim gönderildi: " + ", ".join(sent))
     else:
-        print("Hedefe yeni ulaşan ürün yok, rapor üretilmedi.")
+        print("Fiyatı düşen yeni kitap yok, rapor üretilmedi.")
     return analysis
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Akıllı Fiyat Takip Botu")
+    parser = argparse.ArgumentParser(description="Akıllı Kitap Fiyat Takip Botu")
     parser.add_argument("--demo", action="store_true", help="sahte veriyle çalıştır")
     run(demo=parser.parse_args().demo)

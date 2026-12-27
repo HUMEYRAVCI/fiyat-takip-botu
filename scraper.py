@@ -196,7 +196,9 @@ def mock_scrape(products):
     """Gerçek siteye gitmeden SAHTE veri üretir (geliştirme ve test için)."""
     records = []
     for product in products:
-        price = product["target_price"] * random.uniform(0.85, 1.25)
+        raw_target = product.get("target_price")
+        base = float(raw_target) if raw_target is not None else random.Random(product["url"]).uniform(55.0, 260.0)
+        price = base * random.uniform(0.85, 1.25)
         text = f"{price:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         records.append(
             {

@@ -9,8 +9,8 @@ BASE_DIR = Path(__file__).resolve().parent
 HISTORY_PATH = BASE_DIR / "data" / "prices.csv"
 HISTORY_COLUMNS = ["timestamp", "name", "url", "price", "in_stock"]
 ANALYSIS_COLUMNS = [
-    "name", "site", "group", "url", "current_price", "previous_price", "change_pct",
-    "lowest_price", "target_price", "below_target", "newly_below", "dropped", "in_stock",
+    "name", "category", "site", "group", "url", "current_price", "previous_price", "change_pct",
+    "lowest_price", "target_price", "below_target", "newly_below", "dropped", "should_alert", "in_stock",
 ]
 
 
@@ -122,13 +122,21 @@ def analyze(history, products):
 
         latest = h.iloc[-1]
         previous = h.iloc[-2]["price"] if len(h) > 1 else None
-        target = float(product["target_price"])
+        raw_target = product.get("target_price")
+        target = float(raw_target) if raw_target is not None and not pd.isna(raw_target) else None
         change = (latest["price"] - previous) / previous * 100 if previous else None
 
-        below = bool(latest["price"] <= target)
+        dropped = bool(previous is not None and latest["price"] < previous)
+        below = bool(target is not None and latest["price"] <= target)
+        newly_below = bool(below and (previous is None or previous > target))
+        # Hedef fiyat verilmemişse önceki fiyatından düşünce uyar; verilmişse hedefe yeni ulaşınca uyar
+        should_alert = newly_below if target is not None else dropped
+        category = str(product.get("category") or "Genel").strip() or "Genel"
+
         rows.append(
             {
                 "name": product.get("name", latest["name"]),
+                "category": category,
                 "site": product.get("site") or urlparse(product["url"]).netloc.removeprefix("www.") or "-",
                 "group": product.get("group"),
                 "url": product["url"],
@@ -138,13 +146,33 @@ def analyze(history, products):
                 "lowest_price": h["price"].min(),
                 "target_price": target,
                 "below_target": below,
-                # Hedefe ŞİMDİ ulaştı mı? (önceki fiyat hedefin üstündeydi ya da ilk kayıt)
-                "newly_below": bool(below and (previous is None or previous > target)),
-                "dropped": bool(previous is not None and latest["price"] < previous),
+                "newly_below": newly_below,
+                "dropped": dropped,
+                "should_alert": should_alert,
                 "in_stock": bool(latest["in_stock"]),
             }
         )
     return pd.DataFrame(rows, columns=ANALYSIS_COLUMNS)
+
+
+def alert_mask(analysis):
+    """Rapor ve bildirim üretilecek satırları seçer (tek doğruluk kaynağı).
+    Hedef fiyat tanımlıysa hedefe yeni ulaşmayı, tanımlı değilse önceki fiyattan düşüşü esas alır.
+    """
+    if analysis.empty:
+        return pd.Series(dtype=bool, index=analysis.index)
+    has_target = (
+        analysis["target_price"].notna()
+        if "target_price" in analysis.columns
+        else pd.Series(True, index=analysis.index)
+    )
+    newly = analysis["newly_below"].fillna(False).astype(bool)
+    dropped = (
+        analysis["dropped"].fillna(False).astype(bool)
+        if "dropped" in analysis.columns
+        else pd.Series(False, index=analysis.index)
+    )
+    return (has_target & newly) | (~has_target & dropped)
 
 
 def compare_sites(analysis):

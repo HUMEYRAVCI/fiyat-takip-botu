@@ -1,4 +1,4 @@
-"""Bildirim modülü (Betül): hedef fiyata ulaşınca Telegram ve/veya e-posta gönderir.
+"""Bildirim modülü: kitap fiyatı düştüğünde veya hedefe ulaşıldığında Telegram / e-posta gönderir.
 
 Ayarlar .env dosyasından okunur (GitHub'a YÜKLENMEZ). Örnek için .env.example'a bakın.
 Hiçbir ayar yoksa bildirim sessizce atlanır, program çalışmaya devam eder.
@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from processor import alert_mask
 from reporter import _tl
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -32,13 +33,24 @@ def load_env(path=ENV_PATH):
 
 
 def build_message(hits):
-    """Hedefe ulaşan ürünler için okunabilir bir metin üretir."""
-    lines = [f"🎯 Hedef fiyata ulaşan ürünler ({datetime.now():%d.%m.%Y %H:%M})", ""]
+    """Fiyatı düşen veya hedefe ulaşan kitaplar için okunabilir bir mesaj üretir."""
+    has_targets = "target_price" in hits.columns and hits["target_price"].notna().any()
+    title = "🎯 Hedef fiyata ulaşan ürünler" if has_targets else "📉 Fiyatı düşen kitaplar"
+    lines = [f"{title} ({datetime.now():%d.%m.%Y %H:%M})", ""]
     for _, r in hits.iterrows():
-        lines.append(f"• {r['name']}")
-        lines.append(f"  Güncel: {_tl(r['current_price'])} (hedef {_tl(r['target_price'])})")
+        cat = r["category"] if "category" in r.index and pd.notna(r["category"]) else None
+        label = f"[{cat}] {r['name']}" if cat and str(cat).strip() not in ("", "Genel") else f"{r['name']}"
+        lines.append(f"• {label}")
+        if pd.notna(r["target_price"]):
+            lines.append(f"  Güncel: {_tl(r['current_price'])} (hedef {_tl(r['target_price'])})")
+        else:
+            lines.append(f"  Güncel: {_tl(r['current_price'])}")
         if pd.notna(r["previous_price"]):
-            lines.append(f"  Önceki: {_tl(r['previous_price'])}")
+            diff = float(r["previous_price"]) - float(r["current_price"])
+            if diff > 0 and pd.isna(r["target_price"]):
+                lines.append(f"  Önceki: {_tl(r['previous_price'])} ({_tl(diff)} indirim)")
+            else:
+                lines.append(f"  Önceki: {_tl(r['previous_price'])}")
         if not r["in_stock"]:
             lines.append("  ⚠️ Şu an stokta görünmüyor")
         lines.append(f"  {r['url']}")
@@ -64,7 +76,6 @@ def _get_smtp_port():
         return 465
 
 
-
 def send_telegram(text):
     token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     try:
@@ -76,14 +87,15 @@ def send_telegram(text):
         response.raise_for_status()
         return True
     except requests.RequestException as err:
-        print(f"[HATA] Telegram bildirimi gönderilemedi: {err}")
+        safe_err = str(err).replace(token, "***") if token else str(err)
+        print(f"[HATA] Telegram bildirimi gönderilemedi: {safe_err}")
         return False
 
 
 def send_email(subject, body, attachment_path=None):
     host, user = os.getenv("SMTP_HOST"), os.getenv("SMTP_USER")
     password, to = os.getenv("SMTP_PASSWORD"), os.getenv("MAIL_TO")
-    port = int(os.getenv("SMTP_PORT", "465"))
+    port = _get_smtp_port()
 
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = subject, user, to
@@ -109,9 +121,9 @@ def send_email(subject, body, attachment_path=None):
 
 
 def notify(analysis, report_path=None, dry_run=False):
-    """Hedefe yeni ulaşan ürün varsa ayarlı kanallardan bildirim gönderir.
+    """Fiyatı düşen veya hedefe yeni ulaşan kitap varsa ayarlı kanallardan bildirim gönderir.
     Gönderilen kanalların listesini döndürür. dry_run=True ise sadece mesajı ekrana yazar."""
-    hits = analysis[analysis["newly_below"]]
+    hits = analysis[alert_mask(analysis)]
     if hits.empty:
         return []
 
@@ -121,10 +133,12 @@ def notify(analysis, report_path=None, dry_run=False):
         return ["dry-run"]
 
     load_env()
+    has_targets = "target_price" in hits.columns and hits["target_price"].notna().any()
+    subject = "🎯 Fiyat hedefine ulaşıldı" if has_targets else "📉 Kitap fiyatı düştü"
     sent = []
     if telegram_configured() and send_telegram(text):
         sent.append("telegram")
-    if email_configured() and send_email("🎯 Fiyat hedefine ulaşıldı", text, report_path):
+    if email_configured() and send_email(subject, text, report_path):
         sent.append("e-posta")
     if not telegram_configured() and not email_configured():
         print("[BİLGİ] Bildirim ayarı yok (.env dosyası), bildirim gönderilmedi.")

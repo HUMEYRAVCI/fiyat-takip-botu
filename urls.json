@@ -1,41 +1,41 @@
 [
   {
     "name": "Suç ve Ceza (Ciltsiz)",
+    "category": "Dünya Klasikleri",
     "site": "kitapyurdu.com",
     "url": "https://www.kitapyurdu.com/kitap/suc-ve-ceza-ciltsiz/88352.html",
-    "target_price": 200.0,
     "price_selector": "span.ky-product-sell-price",
     "name_selector": "h1.pr_header__heading"
   },
   {
     "name": "Şeker Portakalı (Ciltsiz)",
+    "category": "Modern Klasikler",
     "site": "kitapyurdu.com",
     "url": "https://www.kitapyurdu.com/kitap/seker-portakali-ciltsiz/10139.html",
-    "target_price": 185.0,
     "price_selector": "span.ky-product-sell-price",
     "name_selector": "h1.pr_header__heading"
   },
   {
     "name": "Simyacı (Ciltsiz)",
+    "category": "Modern Klasikler",
     "site": "kitapyurdu.com",
     "url": "https://www.kitapyurdu.com/kitap/simyaci-ciltsiz/27328.html",
-    "target_price": 250.0,
     "price_selector": "span.ky-product-sell-price",
     "name_selector": "h1.pr_header__heading"
   },
   {
     "name": "Bin Dokuz Yüz Seksen Dört - 1984",
+    "category": "Distopya",
     "site": "kitapyurdu.com",
     "url": "https://www.kitapyurdu.com/kitap/bin-dokuz-yuz-seksen-dort-1984/567810.html",
-    "target_price": 30.0,
     "price_selector": "span.ky-product-sell-price",
     "name_selector": "h1.pr_header__heading"
   },
   {
     "name": "Kürk Mantolu Madonna",
+    "category": "Türk Edebiyatı",
     "site": "kitapyurdu.com",
     "url": "https://www.kitapyurdu.com/kitap/kurk-mantolu-madonna/12064.html",
-    "target_price": 40.0,
     "price_selector": "span.ky-product-sell-price",
     "name_selector": "h1.pr_header__heading"
   }

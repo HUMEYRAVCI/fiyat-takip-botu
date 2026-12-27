@@ -59,7 +59,8 @@ def build_message(hits):
 
 
 def telegram_configured():
-    return bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"))
+    load_env()
+    return bool((os.getenv("TELEGRAM_BOT_TOKEN") or "").strip() and (os.getenv("TELEGRAM_CHAT_ID") or "").strip())
 
 
 def email_configured():
@@ -77,7 +78,11 @@ def _get_smtp_port():
 
 
 def send_telegram(text):
-    token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+    load_env()
+    token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not token or not chat_id:
+        return False
     try:
         response = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
@@ -90,6 +95,7 @@ def send_telegram(text):
         safe_err = str(err).replace(token, "***") if token else str(err)
         print(f"[HATA] Telegram bildirimi gönderilemedi: {safe_err}")
         return False
+
 
 
 def send_email(subject, body, attachment_path=None):

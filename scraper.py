@@ -24,11 +24,13 @@ try:
 except ImportError:
     _cffi_requests = None
 
+IMPERSONATE_PROFILE = "chrome124"
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/125.0.0.0 Safari/537.36"
+        "Chrome/124.0.0.0 Safari/537.36"
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
@@ -56,7 +58,7 @@ def _now():
 def _new_session():
     """Kuruluysa Chrome TLS parmak izli curl_cffi oturumu, yoksa standart requests oturumu açar."""
     if _cffi_requests is not None:
-        session = _cffi_requests.Session(impersonate="chrome")
+        session = _cffi_requests.Session(impersonate=IMPERSONATE_PROFILE)
         session.headers.update(_BROWSER_LANG_HEADERS)
         return session
     session = requests.Session()
@@ -150,12 +152,33 @@ def extract_structured(soup):
     return None
 
 
+def _is_cffi_session(session):
+    return _cffi_requests is not None and isinstance(session, _cffi_requests.Session)
+
+
+def _stateless_cffi_get(url, timeout, attempt):
+    """Kopmuş oturum sonrası taze TLS el sıkışması ile tekil istek atar."""
+    kwargs = {
+        "impersonate": IMPERSONATE_PROFILE,
+        "headers": _BROWSER_LANG_HEADERS,
+        "timeout": timeout,
+    }
+    if attempt >= 3:
+        kwargs["http_version"] = "v1"
+    response = _cffi_requests.get(url, **kwargs)
+    response.raise_for_status()
+    return response
+
+
 def _get(url, session, timeout, retries):
-    """Hata olursa birkaç kez dener. 403/404'te boşuna beklemez."""
+    """Hata olursa birkaç kez dener. 403/404'te boşuna beklemez; SSL kopmasında taze oturum dener."""
     for attempt in range(1, retries + 1):
         try:
-            response = session.get(url, timeout=timeout)
-            response.raise_for_status()
+            if attempt == 1 or not _is_cffi_session(session):
+                response = session.get(url, timeout=timeout)
+                response.raise_for_status()
+            else:
+                response = _stateless_cffi_get(url, timeout, attempt)
             return response
         except _HTTP_ERRORS as err:
             resp = getattr(err, "response", None)
@@ -169,7 +192,13 @@ def _get(url, session, timeout, retries):
             if status in (403, 404):
                 print(f"[HATA] {url} -> HTTP {status}")
                 return None
-            print(f"[UYARI] {url} deneme {attempt}/{retries}: {err}")
+            err_text = str(err)
+            print(f"[UYARI] {url} deneme {attempt}/{retries}: {err_text}")
+            if _is_cffi_session(session) and ("SSL_connect" in err_text or "curl: (35)" in err_text):
+                try:
+                    session.close()
+                except Exception:
+                    pass
         if attempt < retries:
             time.sleep(2 * attempt)
     return None
@@ -219,7 +248,7 @@ def scrape_product(product, session=None, timeout=25, retries=4):
     }
 
 
-def scrape_all(products, delay=1.5):
+def scrape_all(products, delay=5):
     """Tekil ürün listesini sırayla çeker."""
     session = _new_session()
     records = []

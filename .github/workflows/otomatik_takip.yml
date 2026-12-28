@@ -1,0 +1,42 @@
+name: Otomatik Fiyat Takibi
+
+on:
+  schedule:
+    - cron: '0 */3 * * *'   # Her 3 saatte bir çalışır
+  workflow_dispatch:        # İstediğinde GitHub'dan elle de başlatabilirsin
+
+jobs:
+  takip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Bağımlılıkları yükle
+        run: pip install -r requirements.txt
+
+      - name: Önceki fiyat geçmişini geri yükle
+        uses: actions/cache/restore@v4
+        with:
+          path: data/prices.csv
+          key: prices-csv-${{ github.run_id }}
+          restore-keys: |
+            prices-csv-
+
+      - name: Botu çalıştır
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python main.py
+
+      - name: Güncel fiyat geçmişini kaydet
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/prices.csv
+          key: prices-csv-${{ github.run_id }}

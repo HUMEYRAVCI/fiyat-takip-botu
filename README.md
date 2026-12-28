@@ -61,8 +61,9 @@ fiyat-takip-botu/
 ```
 
 ## Ekip ve Görev Dağılımı
-- **Hümeyra Avcı:** Web kazıma (`scraper.py`), hedef ürün ve kategori yapılandırması (`urls.json`), hata yönetimi, ana akış (`main.py`), Telegram bildirim entegrasyonu (`notifier.py`) ve GitHub Actions otomasyonu.
-- **Betül Altay:** Veri temizleme ve CSV geçmiş yönetimi (`processor.py`), fiyat düşüşü analizi ve otomatik raporlama (`reporter.py`).
+- **Betül Altay:** Veri temizleme ve fiyat ayrıştırma (`processor.py`), raporlama altyapısı (`reporter.py`), JSON-LD ve otomatik seçici desteği (`scraper.py`), bildirim ve site uygunluk kontrol modülleri (`notifier.py`, `site_kontrol.py`), yerel zamanlayıcı (`scheduler.py`), Streamlit arayüzü (`.env.example`, `app.py`) ve modül birim testleri (`tests/`).
+- **Hümeyra Avcı:** Canlı veri taraması, kategori yapısı ve BKM Kitap entegrasyonu (`scraper.py`, `urls.json`), mevcut fiyattan düşüşte otomatik bildirim ve kategorili HTML rapor/filtre geliştirme (`main.py`, `processor.py`, `reporter.py`, `app.py`), düşüş modu testleri (`test_book_drop_mode.py`), Telegram canlı kurulumu ve GitHub Actions CI/CD ile 3 saatlik otomatik bulut takibi (`.github/workflows/`).
+
 
 ## Yol Haritası
 - [x] **1. Hafta:** GitHub deposunun kurulumu, görev dağılımı, hedef sitelerin belirlenmesi ve proje dokümantasyonu.

@@ -37,7 +37,7 @@ st.title("📚 Akıllı Kitap Fiyat ve Stok Takip Botu")
 st.sidebar.header("⚙️ Canlı Tarama")
 if st.sidebar.button("🔄 Gerçek siteleri şimdi tara", width="stretch"):
     log = io.StringIO()
-    with st.spinner("Kitapyurdu kategorileri taranıyor (~20 sn)..."), contextlib.redirect_stdout(log):
+    with st.spinner("BKM Kitap kategorileri taranıyor (~20 sn)..."), contextlib.redirect_stdout(log):
         try:
             main.run()
         except Exception as err:
@@ -169,8 +169,8 @@ with tab_add:
         url = st.text_input("Kitap sayfası adresi (https://...)")
         price_sel = st.text_input(
             "Fiyat CSS seçicisi",
-            value="span.ky-product-sell-price",
-            help="Kitapyurdu için 'span.ky-product-sell-price', JSON-LD destekleyen diğer siteler için 'auto' yazabilirsiniz.",
+            value="span.product-price",
+            help="BKM Kitap için 'span.product-price', JSON-LD destekleyen diğer siteler için 'auto' yazabilirsiniz.",
         )
         name_sel = st.text_input("Kitap adı CSS seçicisi (isteğe bağlı)", placeholder="h1.pr_header__heading")
         target = st.number_input(

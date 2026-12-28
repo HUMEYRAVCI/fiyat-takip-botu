@@ -14,8 +14,8 @@ import scraper
 
 def test_drop_alert_without_target_price():
     products = [
-        {"name": "Suç ve Ceza", "category": "Edebiyat", "url": "https://www.kitapyurdu.com/kitap/suc-ve-ceza/1.html"},
-        {"name": "1984", "url": "https://www.kitapyurdu.com/kitap/1984/2.html"},
+        {"name": "Suç ve Ceza", "category": "Edebiyat", "url": "https://www.bkmkitap.com/suc-ve-ceza/1.html"},
+        {"name": "1984", "url": "https://www.bkmkitap.com/1984/2.html"},
     ]
 
     h1 = processor.clean_records([
@@ -44,7 +44,7 @@ def test_drop_alert_without_target_price():
 
 def test_report_and_notification_for_price_drop(tmp_path):
     products = [
-        {"name": "Kürk Mantolu Madonna", "category": "Edebiyat", "url": "https://www.kitapyurdu.com/kitap/madonna/3.html"},
+        {"name": "Kürk Mantolu Madonna", "category": "Edebiyat", "url": "https://www.bkmkitap.com/madonna/3.html"},
     ]
     history = processor.clean_records([
         {"timestamp": "2026-12-27 10:00:00", "name": "Kürk Mantolu Madonna", "url": products[0]["url"], "price_raw": "60,00TL", "in_stock": True, "category": "Edebiyat"},
@@ -66,22 +66,22 @@ def test_report_and_notification_for_price_drop(tmp_path):
 
 def test_multi_category_listing_and_canonical_url(tmp_path):
     html_card = """
-    <div class="ky-product">
-      <a class="ky-product-title" href="https://www.kitapyurdu.com/kitap/python-101/999.html?path=1_31">Python 101</a>
-      <span class="ky-product-sell-price">276,23TL</span>
+    <div class="product-item">
+      <a class="product-title" href="https://www.bkmkitap.com/python-101/999.html?path=1_31">Python 101</a>
+      <span class="product-price">276,23TL</span>
     </div>
     """
     spec = {
         "type": "listing",
         "category": "Bilgisayar",
-        "url": "https://www.kitapyurdu.com/kategori/kitap-bilgisayar/31.html?limit=100&page={page}",
-        "price_selector": "span.ky-product-sell-price",
-        "link_selector": "a.ky-product-title",
-        "name_selector": "a.ky-product-title",
+        "url": "https://www.bkmkitap.com/bilgisayar-kitaplari?pg={page}",
+        "price_selector": "span.product-price",
+        "link_selector": "a.product-title",
+        "name_selector": "a.product-title",
     }
-    item = BeautifulSoup(html_card, "html.parser").select_one("div.ky-product")
+    item = BeautifulSoup(html_card, "html.parser").select_one("div.product-item")
     rec = scraper._parse_item(item, spec, spec["url"], "2026-12-27 10:00:00")
-    assert rec["url"] == "https://www.kitapyurdu.com/kitap/python-101/999.html"
+    assert rec["url"] == "https://www.bkmkitap.com/python-101/999.html"
     assert rec["category"] == "Bilgisayar"
 
     cfg = tmp_path / "urls.json"

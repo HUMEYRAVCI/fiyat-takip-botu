@@ -1,6 +1,6 @@
 # Fiyat Takip Botu (YMS 301)
 
-Kitapyurdu.com odakli kitap fiyati, stok durumu ve fiyat dususu/hedef alarmi takip botu.
+BKM Kitap (bkmkitap.com) odakli kitap fiyati, stok durumu ve fiyat dususu/hedef alarmi takip botu.
 
 ## Son Durum
 - Son commit: 499070e (main dali guncel).
@@ -11,7 +11,7 @@ Kitapyurdu.com odakli kitap fiyati, stok durumu ve fiyat dususu/hedef alarmi tak
 
 ## Calisma Sekli ve Bilinen Sinirlar
 - Arka planda surekli calisan bir daemon degildir; python main.py (veya istege bagli cron / launchd / scheduler.py) ile tetiklenir.
-- Canli kategori taramalarinda (limit=100) zaman zaman hedef tarafta WAF/TLS kaynakli SSL_ERROR_SYSCALL veya baglanti zaman asimi (curl: (28)) gorulebilir.
+- Hedef kaynak olarak WAF/TLS engeli olmadan kararli veri saglayan BKM Kitap (bkmkitap.com) kullanilir.
 
 ## Kurulum
 python -m venv .venv

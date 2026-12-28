@@ -56,11 +56,7 @@ def _now():
 
 
 def _new_session():
-    """Kuruluysa Chrome TLS parmak izli curl_cffi oturumu, yoksa standart requests oturumu açar."""
-    if _cffi_requests is not None:
-        session = _cffi_requests.Session(impersonate=IMPERSONATE_PROFILE)
-        session.headers.update(_BROWSER_LANG_HEADERS)
-        return session
+    """Standart requests oturumu açar."""
     session = requests.Session()
     session.headers.update(HEADERS)
     return session
@@ -78,9 +74,9 @@ def _prepare_session(session):
 
 
 def _canonical_url(url):
-    """Kitapyurdu gibi sitelerdeki ?path=1_128 takip parametrelerini temizler."""
+    """BKM Kitap gibi sitelerdeki takip/sorgu parametrelerini temizler."""
     parts = urlparse(url)
-    if "kitapyurdu.com" in parts.netloc and "/kitap/" in parts.path:
+    if "bkmkitap.com" in parts.netloc:
         return urlunparse((parts.scheme, parts.netloc, parts.path, "", "", ""))
     return url
 

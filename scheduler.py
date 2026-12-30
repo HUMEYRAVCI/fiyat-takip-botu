@@ -1,4 +1,4 @@
-"""Zamanlayıcı (Hümeyra): main.run() akışını belirli aralıklarla otomatik çalıştırır.
+"""Zamanlayıcı: main.run() akışını belirli aralıklarla otomatik çalıştırır.
 
 Kullanım:
     python scheduler.py --every 6 --unit hours             # 6 saatte bir gerçek tarama
